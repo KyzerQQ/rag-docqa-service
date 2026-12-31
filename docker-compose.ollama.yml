@@ -1,0 +1,28 @@
+# Run the API with local models served by Ollama:
+#   docker compose -f docker-compose.yml -f docker-compose.ollama.yml up --build
+#   docker compose exec ollama ollama pull llama3.1:8b
+#   docker compose exec ollama ollama pull nomic-embed-text
+# With an NVIDIA GPU keep the "deploy" block; without one, delete it and
+# Ollama falls back to CPU. Delete the "index" volume after switching
+# embedders (docker compose down -v), because the vector space changes.
+services:
+  ollama:
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: [ollama:/root/.ollama]
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+  api:
+    depends_on: [ollama]
+    environment:
+      EMBED_BACKEND: ollama
+      LLM_BACKEND: ollama
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_CHAT_MODEL: llama3.1:8b
+      OLLAMA_EMBED_MODEL: nomic-embed-text
+
+volumes:
+  ollama:

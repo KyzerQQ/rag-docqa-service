@@ -15,7 +15,8 @@ It runs fully **locally with [Ollama](https://ollama.com)** (tested target: a si
 - Says "I could not find the answer" instead of guessing when retrieval finds nothing relevant
 - Retrieved text is fenced and labelled as untrusted in the prompt, as a first defence against **indirect prompt injection** hidden in documents
 - Duplicate uploads are detected by content hash; index persists to disk and refuses to load if the embedding model changed
-- 24 tests, no network needed; GitHub Actions CI
+- One-command Docker setup that runs without any model, plus an Ollama override for local models
+- 24 tests, no network needed; GitHub Actions CI runs them and an end-to-end smoke test against the Docker image
 
 ## Architecture
 
@@ -45,14 +46,14 @@ The vector store is a brute-force cosine search on a numpy matrix. That is exact
 
 ## Quick start
 
+### One command with Docker
+
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
-pytest -q                                            # 24 passed
-uvicorn app.main:app --reload
+git clone https://github.com/KyzerQQ/rag-docqa-service && cd rag-docqa-service
+docker compose up --build
 ```
 
-Open http://localhost:8000/docs for the interactive API, or use curl:
+That starts the API on http://localhost:8000 in model-free mode, so it needs no GPU, model download or API key. The index is kept in a Docker volume, so uploaded documents survive a restart. In a second terminal:
 
 ```bash
 curl -F "file=@samples/helios-inverter-manual.md" localhost:8000/documents
@@ -60,7 +61,31 @@ curl localhost:8000/ask -H "content-type: application/json" \
      -d '{"question": "How long is the warranty and can it be extended?"}'
 ```
 
-Sample output (default model-free mode):
+`sh scripts/smoke_test.sh` runs the same two calls and checks the answer; CI runs it against the built container on every push.
+
+### Without Docker
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+pytest -q                                            # 24 passed
+uvicorn app.main:app --reload
+```
+
+Open http://localhost:8000/docs for the interactive API.
+
+### Example
+
+Request:
+
+```http
+POST /ask
+Content-Type: application/json
+
+{"question": "How long is the warranty and can it be extended?"}
+```
+
+Response (default model-free mode, snippet shortened):
 
 ```json
 {
@@ -68,6 +93,7 @@ Sample output (default model-free mode):
   "citations": [
     {
       "number": 1,
+      "doc_id": "835cdbb5e6c1",
       "doc_name": "helios-inverter-manual.md",
       "page": 1,
       "chunk_id": "835cdbb5e6c1:2",
@@ -79,6 +105,8 @@ Sample output (default model-free mode):
 }
 ```
 
+The sample manual describes a fictional product; all data in this repository is made up.
+
 ## Running with local models (Ollama)
 
 ```bash
@@ -88,10 +116,10 @@ export EMBED_BACKEND=ollama LLM_BACKEND=ollama
 uvicorn app.main:app
 ```
 
-Or run the API and Ollama together with Docker:
+Or run the API and Ollama together with Docker, using the override file:
 
 ```bash
-docker compose up --build
+docker compose -f docker-compose.yml -f docker-compose.ollama.yml up --build
 docker compose exec ollama ollama pull llama3.1:8b
 docker compose exec ollama ollama pull nomic-embed-text
 ```
@@ -116,6 +144,13 @@ To use OpenAI or any compatible server (vLLM, LM Studio, llama.cpp server), set 
 - **Citations are verified, not trusted.** The service parses `[n]` markers in the model output and returns only those passages, so the user can check every claim. If a model cites nothing, all retrieved passages are returned instead of none.
 - **Fail closed.** No relevant passages above `MIN_SCORE` means a fixed "not found" answer, and the model is never called with empty context.
 - **Defence against indirect prompt injection.** Document text is placed between `<<<` and `>>>` fences and the system prompt tells the model to treat it as data. This lowers the risk but does not remove it; see my [prompt-injection-scanner](https://github.com/KyzerQQ/prompt-injection-scanner) for a complementary check.
+
+## What this project shows
+
+- **RAG end to end:** ingestion, chunking, embeddings, vector search, prompting and answer citations, written without a framework so every step is visible.
+- **Provider-agnostic LLM integration:** the same code runs on a local Ollama model, a hosted OpenAI-compatible API or no model at all, chosen by one environment variable.
+- **LLM security awareness:** retrieved text is treated as untrusted input, and the service refuses to answer rather than guess.
+- **Production habits:** typed config from the environment, persistence with a safety check, clear HTTP errors, tests that need no network, CI and a container that runs as a non-root user with a health check.
 
 ## Limitations and next steps
 
